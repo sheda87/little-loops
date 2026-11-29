@@ -23,7 +23,11 @@
   /* ---------------- small helpers ---------------- */
   const lerp = (a, b, t) => a + (b - a) * t;
   const clamp01 = (v) => Math.max(0, Math.min(1, v));
-  const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  // Soft start, quick glide, and a tiny settle at the end (never a bounce).
+  const ease = (t) => {
+    const s = t * 0.65 + t * t * (3 - 2 * t) * 0.35;
+    return 1 + 1.7 * Math.pow(s - 1, 3) + 0.7 * Math.pow(s - 1, 2);
+  };
   const r1 = (n) => Math.round(n * 10) / 10;
   const rad = (d) => (d * Math.PI) / 180;
   const COLORS = {
@@ -118,6 +122,7 @@
 
   function build(items, hk, tension = 0.55) {
     const out = [];
+    let trail = 1e9;
     const last = () => out[out.length - 1];
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
@@ -139,21 +144,21 @@
           out.push([lerp(ns[0], sl[0], 0.5), lerp(ns[1], sl[1], 0.5), 0]);
         }
       } else if (it.t === 'finger') {
+        // the working yarn trails off to the left, toward the ball
+        trail = out.length;
         const p = last();
-        const fr = [FING.x + 11, FING.y + 4, 1];
-        out.push([(p[0] + fr[0]) / 2, (p[1] + fr[1]) / 2 + it.slack, 1]);
-        out.push(fr);
-        out.push([FING.x, FING.y - 11, 1]);
-        out.push([FING.x - 11, FING.y + 4, 0]);
-        out.push([FING.x - 12, FING.y + 64, 0]);
-        out.push([FING.x - 28, FING.y + 180, 0]);
+        const E = [VX - 30, FING.y - 6];
+        for (let j = 1; j <= 6; j++) {
+          const t = j / 6;
+          out.push([lerp(p[0], E[0], t), lerp(p[1], E[1], t) - it.slack * 1.2 * Math.sin(Math.PI * t), j <= 2 ? 1 : 0]);
+        }
       }
     }
-    return sag(out, tension);
+    return sag(out, tension, trail);
   }
 
   // Loose yarn droops a little between its points; pulled-tight yarn does not.
-  function sag(pts, tension) {
+  function sag(pts, tension, trail) {
     const k = (1 - tension) * 0.24;
     const out = [];
     for (let i = 0; i < pts.length; i++) {
@@ -162,7 +167,7 @@
         const a = pts[i];
         const b = pts[i + 1];
         const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        out.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + k * Math.max(0, len - 12), Math.max(a[2], b[2])]);
+        out.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + (i >= trail ? 0 : k * Math.max(0, len - 12)), Math.max(a[2], b[2])]);
       }
     }
     return out;
@@ -482,7 +487,7 @@
       for (const k in b) { b[k].o = 1; b[k].dl = stag ? (i++ / 6) * 0.8 : 0; }
       return b;
     };
-    const mk = (hook, Rr, u1, u2, s, tail = [112, 222]) => {
+    const mk = (hook, Rr, u1, u2, s, tail = [120, 208]) => {
       const [c1, c2] = circ(Rr);
       return { hook, items: [PT(tail[0], tail[1]), U(c1), U(c2), HP(1, s), U(u1), U(u2), FG(10)] };
     };
@@ -499,10 +504,10 @@
     const q5 = mk(HK5, 34, -20, 4, [P_]);
     const lk = { at: xOf(34) };
     const q6 = mk(HK6, 34, lk, 36, null);
-    const q7 = mk(HK6, 9, { at: xOf(9) }, 36, null, [96, 232]);
+    const q7 = mk(HK6, 9, { at: xOf(9) }, 36, null, [104, 214]);
     const withSh = (q, sh) => ({ ...q, sh });
     return {
-      art: { row: false, thumb: [142, 170], label: { text: 'tail', x: 104, y: 238 } },
+      art: { row: false, label: { text: 'tail', x: 112, y: 218 } },
       shapes: Object.keys(bars(34)),
       poses: [
         pose('Make a loop in the yarn and leave a tail.', 0, q0.hook, q0.items, { move: 0, hold: 1700, sh: hidden(34) }),
@@ -694,50 +699,53 @@
       stroke(p, 'accent', 4.8);
       shapeEls[id] = { g, p, pc };
     }
-    // left hand: index finger holds the yarn, thumb holds the work
-    finger(gHandL, FING.x, FING.y, FING.x, 232, 19);
-    blob(gHandL, 'M-14 248L-14 198C0 178 44 170 84 174C116 178 134 206 130 248Z');
-    const th = art.thumb || [150, 212];
-    finger(gHandL, 34, 246, th[0], th[1], 17);
     // hook
+    // a faint copy of where the hook started, so the eye can follow the move
+    const ghostG = svg('g', { opacity: 0 }, gHook);
+    const ghostBody = svg('path', { d: `M1 1C-1 -2 1 -6 6 -7.5C9 -8 11 -6 10 -4C13 -3 16 -6 22 -6L${HOOK_LEN} -6L${HOOK_LEN} 6L8 6C3 6 1 4 1 1Z` }, ghostG);
+    ghostBody.style.fill = COLORS.bar;
     const hookG = svg('g', {}, gHook);
     const body = svg('path', { d: `M1 1C-1 -2 1 -6 6 -7.5C9 -8 11 -6 10 -4C13 -3 16 -6 22 -6L${HOOK_LEN} -6L${HOOK_LEN} 6L8 6C3 6 1 4 1 1Z` }, hookG);
     body.style.fill = COLORS.bar;
     const shine = svg('path', { d: `M26 -2.2L${HOOK_LEN - 6} -2.2`, 'stroke-linecap': 'round', opacity: 0.35 }, hookG);
     shine.style.stroke = 'var(--on-bar)';
     shine.setAttribute('stroke-width', 1.6);
-    // right hand grips the hook (drawn in the hook's own coordinates)
-    const handR = svg('g', {}, gHandR);
-    finger(handR, 128, 34, 178, 34, 12);
-    finger(handR, 132, 46, 168, 46, 12);
-    finger(handR, 134, -17, GRIP + 2, -9.5, 11);
-    finger(handR, 134, 17, GRIP + 2, 9.5, 11);
-    blob(handR, 'M122 -17C122 -26 132 -28 142 -28L170 -28C184 -28 190 -17 190 -5L190 13C190 27 180 30 168 30L138 30C128 30 122 25 122 17Z');
     // the yarn
     const yBackC = svg('path', {}, gY0);
-    stroke(yBackC, 'accentDark', 7.6);
+    stroke(yBackC, 'accentDark', 8.4);
     const yBack = svg('path', {}, gY0);
-    stroke(yBack, 'accent', 4.8);
-    const yBackT = svg('path', { 'stroke-dasharray': '1.5 5', opacity: 0.45 }, gY0);
-    stroke(yBackT, 'paper', 1.3);
+    stroke(yBack, 'accent', 5.6);
+    const yBackT = svg('path', { 'stroke-dasharray': '1.5 4.8', opacity: 0.3 }, gY0);
+    stroke(yBackT, 'accentDark', 5.2);
+    yBackT.setAttribute('stroke-linecap', 'butt');
+    const yBackH = svg('path', { opacity: 0.3 }, gY0);
+    stroke(yBackH, 'paper', 1.5);
     const yFrontC = svg('path', {}, gY1);
-    stroke(yFrontC, 'accentDark', 7.6);
+    stroke(yFrontC, 'accentDark', 8.4);
     const yFront = svg('path', {}, gY1);
-    stroke(yFront, 'accent', 4.8);
-    const yFrontT = svg('path', { 'stroke-dasharray': '1.5 5', opacity: 0.45 }, gY1);
-    stroke(yFrontT, 'paper', 1.3);
+    stroke(yFront, 'accent', 5.6);
+    const yFrontT = svg('path', { 'stroke-dasharray': '1.5 4.8', opacity: 0.3 }, gY1);
+    stroke(yFrontT, 'accentDark', 5.2);
+    yFrontT.setAttribute('stroke-linecap', 'butt');
+    const yFrontH = svg('path', { opacity: 0.3 }, gY1);
+    stroke(yFrontH, 'paper', 1.5);
 
-    function draw(S) {
+    function draw(S, ghost) {
       const hk = S.hook;
       const tf = `translate(${r1(hk.x)} ${r1(hk.y)}) rotate(${r1(hk.r)})`;
       hookG.setAttribute('transform', tf);
-      handR.setAttribute('transform', tf);
+      if (ghost) {
+        ghostG.setAttribute('transform', `translate(${r1(ghost.hook.x)} ${r1(ghost.hook.y)}) rotate(${r1(ghost.hook.r)})`);
+        ghostG.setAttribute('opacity', ghost.o);
+      } else ghostG.setAttribute('opacity', 0);
       const c = curve(S.yarn);
       yBackC.setAttribute('d', c.back);
       yFrontC.setAttribute('d', c.front);
       yBack.setAttribute('d', c.back);
       yBackT.setAttribute('d', c.back);
       yFront.setAttribute('d', c.front);
+      yBackH.setAttribute('d', c.back);
+      yFrontH.setAttribute('d', c.front);
       yFrontT.setAttribute('d', c.front);
       for (const id in shapeEls) {
         const s = S.sh[id];
